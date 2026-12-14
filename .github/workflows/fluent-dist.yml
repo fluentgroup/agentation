@@ -1,0 +1,63 @@
+# Builds the package on each push to `fluent` and commits the installable
+# result (package.json, dist, README, LICENSE) to the `fluent-dist` branch,
+# tagged `fluent-<short sha>`. The package lives in a subfolder and ships
+# built files, so a git dependency on `fluent` itself cannot install it; a
+# git dependency on a `fluent-dist` commit can:
+#
+#   "agentation": "github:<owner>/<repo>#<fluent-dist commit>"
+#
+# Each build is a new commit on top of the last, so pinned commits stay
+# reachable. The version gets a `-fluent-<short sha>` suffix so a lockfile
+# shows which fork build is installed.
+name: Fluent build
+
+on:
+  push:
+    branches: [fluent]
+
+permissions:
+  contents: write
+
+concurrency: fluent-dist
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install
+        working-directory: package
+        run: pnpm install --frozen-lockfile --filter agentation
+      - name: Test
+        working-directory: package
+        run: pnpm test
+      - name: Build
+        working-directory: package
+        run: pnpm build
+      - name: Commit the build to fluent-dist
+        run: |
+          set -euo pipefail
+          short="${GITHUB_SHA::7}"
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin fluent-dist 2>/dev/null; then
+            git worktree add -B fluent-dist ../out FETCH_HEAD
+          else
+            git worktree add --orphan -b fluent-dist ../out
+          fi
+          cd ../out
+          git rm -rq --ignore-unmatch .
+          cp -r "$GITHUB_WORKSPACE"/package/{dist,package.json,README.md,LICENSE} .
+          version="$(node -p 'require("./package.json").version')-fluent-$short"
+          npm pkg set version="$version"
+          npm pkg delete scripts devDependencies
+          git add -A
+          git commit -qm "agentation $version from fluent $GITHUB_SHA"
+          git tag "fluent-$short"
+          git push origin fluent-dist "fluent-$short"
