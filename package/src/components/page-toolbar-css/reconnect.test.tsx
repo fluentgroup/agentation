@@ -132,3 +132,37 @@ it("leaves feedback unattributed when the server sends no author name", async ()
     .querySelector("[data-annotation-card]")).not.toBeNull());
   expect(document.querySelector("agentation-toolbar")!.shadowRoot!.querySelector("[data-annotation-author]")).toBeNull();
 });
+
+it("posts a reply to the annotation's thread, shows the server's thread, and keeps the draft when sending fails", async () => {
+  const remote = { ...note("discussed"), sessionId: "session", thread: [] };
+  let failNext = true;
+  const fetchMock = vi.fn((url: string, options?: RequestInit) => {
+    if (url.endsWith("/annotations/discussed/thread")) {
+      if (failNext) { failNext = false; return Promise.resolve({ ok: false, status: 500, json: async () => ({}) }); }
+      return response({ ...remote, thread: [
+        { id: "r1", role: "human", content: JSON.parse(String(options!.body)).content, timestamp: 1, authorName: "Grace Hopper" },
+        { id: "r2", role: "agent", content: "Done", timestamp: 2 },
+      ] });
+    }
+    return response(url.endsWith("/health") ? {} : { id: "session", annotations: [remote] });
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  render(<PageFeedbackToolbarCSS endpoint="http://reconnect.test" sessionId="session" />);
+  fireEvent.click(root().getByRole("button", { name: "Start feedback mode" }));
+  fireEvent.click(await root().findByRole("button", { name: /^Edit annotation 1:/ }));
+  const field = root().getByRole("textbox", { name: "Reply" });
+  fireEvent.change(field, { target: { value: "  Looks good  " } });
+  fireEvent.keyDown(field, { key: "Enter" });
+  await root().findByRole("alert");
+  expect((field as HTMLTextAreaElement).value).toBe("  Looks good  ");
+  fireEvent.click(root().getByRole("button", { name: "Reply" }));
+  await waitFor(() => expect((field as HTMLTextAreaElement).value).toBe(""));
+  expect(fetchMock).toHaveBeenLastCalledWith("http://reconnect.test/annotations/discussed/thread", expect.objectContaining({
+    method: "POST", body: JSON.stringify({ role: "human", content: "Looks good" }),
+  }));
+  const replies = document.querySelector("agentation-toolbar")!.shadowRoot!.querySelectorAll("[data-annotation-replies] li");
+  expect([...replies].map(li => li.textContent)).toEqual([
+    expect.stringMatching(/^Grace Hopper.*Looks good$/), expect.stringMatching(/^Agent.*Done$/),
+  ]);
+  expect(root().queryByRole("alert")).toBeNull();
+});

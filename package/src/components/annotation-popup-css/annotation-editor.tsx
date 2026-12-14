@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { AnnotationPopupCSSProps } from "./index";
 import { originalSetTimeout } from "../../utils/freeze-animations";
+import { AnnotationReplies, type AnnotationRepliesProps } from "./annotation-replies";
 import styles from "./styles.module.scss";
 
 /** Focus an element while temporarily blocking focus-trap libraries (e.g. Radix
@@ -47,6 +48,8 @@ export type AnnotationEditorProps = Pick<
   variant?: "popup" | "card";
   /** Who wrote the note, when the server says. */
   author?: string;
+  /** A synced note's replies. Shown on the card only. */
+  replies?: Omit<AnnotationRepliesProps, "accentColor" | "disabled">;
 };
 
 export type AnnotationEditorHandle = { focus: () => void };
@@ -75,6 +78,7 @@ export const AnnotationEditor = forwardRef<
     resetOnPreview = true,
     variant = "popup",
     author,
+    replies,
   },
   ref,
 ) {
@@ -361,6 +365,23 @@ export const AnnotationEditor = forwardRef<
           </button>
         </div>
       </div>
+
+      {isCard && replies && replies.messages.length > 0 && (
+        <div className={styles.replyCount} data-reply-count>
+          {replies.messages.length === 1 ? "1 reply" : `${replies.messages.length} replies`}
+        </div>
+      )}
+      {isCard && replies && (
+        <div className={styles.sharedExtra}>
+          <div className={styles.sharedExtraInner}>
+            <AnnotationReplies
+              {...replies}
+              accentColor={accentColor}
+              disabled={disabled}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 });

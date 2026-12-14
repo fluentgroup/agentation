@@ -85,7 +85,14 @@ export const AnnotationCard = forwardRef<
       ));
       const width = showingPreview ? compactWidth : Math.min(280, window.innerWidth - 24);
       const margin = Math.min(showingPreview ? 12 : 20, (window.innerWidth - width) / 2);
-      const above = y > window.innerHeight - (showingPreview ? 101 : 290);
+      // Replies make the card taller. Estimate from the data, since the
+      // card's sections are still animating open when this runs.
+      const replyCount = formProps?.replies?.messages.length;
+      const needed = showingPreview
+        ? 101 + (replyCount ? 18 : 0)
+        : 290 + (replyCount === undefined ? 0 : 70 + Math.min(replyCount, 2) * 56);
+      const below = window.innerHeight - y;
+      const above = below < needed && (replyCount === undefined || y > below);
       // Expand from the preview's leading edge instead of dragging its shared
       // text left as the surface widens. Shift only to remain in the viewport.
       surface.style.left = `${Math.max(margin, Math.min(window.innerWidth - width - margin, previewLeft))}px`;
@@ -127,6 +134,7 @@ export const AnnotationCard = forwardRef<
     editing,
     scrollY,
     displayed?.comment,
+    formProps?.replies?.messages.length,
   ]);
 
   useLayoutEffect(() => {

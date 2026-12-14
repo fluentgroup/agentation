@@ -112,4 +112,6 @@ export type ThreadMessage = {
   role: "human" | "agent";
   content: string;
   timestamp: number;
+  authorId?: string;
+  authorName?: string; // Display name of authorId, when the server provides one
 };

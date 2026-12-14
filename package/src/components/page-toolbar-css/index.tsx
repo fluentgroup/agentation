@@ -72,6 +72,7 @@ import {
   syncAnnotation,
   updateAnnotation as updateAnnotationOnServer,
   deleteAnnotation as deleteAnnotationFromServer,
+  addThreadMessage,
 } from "../../utils/sync";
 import { getReactComponentName } from "../../utils/react-detection";
 import {
@@ -2876,6 +2877,15 @@ function PageFeedbackToolbarForRoute({
     [editingAnnotation, onAnnotationUpdate, fireWebhook, endpoint, routeTask],
   );
 
+  // Add a reply to a synced annotation. The server returns the whole thread.
+  const addReply = useCallback(async (id: string, content: string) => {
+    if (!endpoint) return;
+    const saved = await routeTask(() => addThreadMessage(endpoint, serverIds.current.get(id) ?? id, content));
+    const thread = saved.thread ?? [];
+    setAnnotations((prev) => prev.map((a) => (a.id === id ? { ...a, thread } : a)));
+    setEditingAnnotation((prev) => (prev?.id === id ? { ...prev, thread } : prev));
+  }, [endpoint, routeTask]);
+
   // Cancel editing with exit animation
   const cancelEditAnnotation = useCallback(() => {
     setRestoreEditPreview(editingFromKeyboardRef.current || !!editingTriggerRef.current?.matches(":hover"));
@@ -4783,6 +4793,10 @@ function PageFeedbackToolbarForRoute({
               placeholder: "Edit your feedback...",
               initialValue: cardAnnotation.comment,
               author: cardAnnotation.authorName,
+              replies: endpoint && cardAnnotation.sessionId ? {
+                messages: cardAnnotation.thread ?? [],
+                onReply: (content: string) => addReply(cardAnnotation.id, content),
+              } : undefined,
               submitLabel: "Save",
               onSubmit: updateAnnotation,
               onCancel: cancelEditAnnotation,
