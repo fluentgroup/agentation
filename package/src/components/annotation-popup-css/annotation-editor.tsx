@@ -45,6 +45,8 @@ export type AnnotationEditorProps = Pick<
   preview?: boolean;
   resetOnPreview?: boolean;
   variant?: "popup" | "card";
+  /** Who wrote the note, when the server says. */
+  author?: string;
 };
 
 export type AnnotationEditorHandle = { focus: () => void };
@@ -72,6 +74,7 @@ export const AnnotationEditor = forwardRef<
     preview = false,
     resetOnPreview = true,
     variant = "popup",
+    author,
   },
   ref,
 ) {
@@ -105,9 +108,13 @@ export const AnnotationEditor = forwardRef<
           initialValue.replace(/\s+/g, " "),
         ).width;
         context.font = `italic 12px ${family}`;
-        const headingWidth = context.measureText(
+        let headingWidth = context.measureText(
           element + previewExcerpt,
         ).width;
+        if (author) {
+          context.font = `500 11px ${family}`;
+          headingWidth += Math.min(context.measureText(author).width, 100) + 8;
+        }
         const width = Math.min(
           200,
           Math.max(120, Math.ceil(Math.max(noteWidth, headingWidth)) + 24),
@@ -126,7 +133,7 @@ export const AnnotationEditor = forwardRef<
         : null;
     observer?.observe(textarea);
     return () => observer?.disconnect();
-  }, [isCard, element, initialValue, previewExcerpt]);
+  }, [isCard, element, initialValue, previewExcerpt, author]);
   useLayoutEffect(() => {
     if (preview && resetOnPreview) {
       setText(initialValue);
@@ -223,6 +230,7 @@ export const AnnotationEditor = forwardRef<
             )}
           </span>
         )}
+        {author && <span className={styles.author} data-annotation-author>{author}</span>}
         {timestamp && <span className={styles.timestamp}>{timestamp}</span>}
       </div>
 

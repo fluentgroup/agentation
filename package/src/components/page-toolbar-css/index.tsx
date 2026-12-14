@@ -2696,29 +2696,29 @@ function PageFeedbackToolbarForRoute({
       if (endpoint && currentSessionId) {
         routeTask(async () => {
             const serverAnnotation = await syncPageAnnotation(endpoint, currentSessionId, newAnnotation);
+            const fromServer = (a: Annotation): Annotation => ({ ...a, id: serverAnnotation.id,
+              authorId: serverAnnotation.authorId ?? a.authorId, authorName: serverAnnotation.authorName ?? a.authorName });
             if (useHashLocation) {
               // Keep the old route's saved ID correct even if its UI unmounted.
               // Read the latest storage so unrelated additions/deletions survive.
               const saved = loadAnnotations<Annotation>(pathname);
               saveAnnotationsWithSyncMarker(pathname, saved.map(a => a.id === newAnnotation.id
-                ? { ...a, id: serverAnnotation.id } : a), currentSessionId);
+                ? fromServer(a) : a), currentSessionId);
             }
             if (!routeAlive.current || deletedIds.current.has(newAnnotation.id)) return;
             // Update local annotation with server-assigned ID
             if (serverAnnotation.id !== newAnnotation.id) {
               markerKeys.current.set(serverAnnotation.id, newAnnotation.id);
               if (recentlyAddedIdRef.current === newAnnotation.id) recentlyAddedIdRef.current = serverAnnotation.id;
-              setAnnotations((prev) =>
-                prev.map((a) =>
-                  a.id === newAnnotation.id
-                    ? { ...a, id: serverAnnotation.id }
-                    : a,
-                ),
-              );
               // Also update the animated markers set
               if (animatedMarkers.current.delete(newAnnotation.id)) {
                 animatedMarkers.current.add(serverAnnotation.id);
               }
+            }
+            if (serverAnnotation.id !== newAnnotation.id || serverAnnotation.authorName) {
+              setAnnotations((prev) =>
+                prev.map((a) => (a.id === newAnnotation.id ? fromServer(a) : a)),
+              );
             }
           })
           .catch((error) => {
@@ -4782,6 +4782,7 @@ function PageFeedbackToolbarForRoute({
               computedStyles: parseComputedStylesString(cardAnnotation.computedStyles),
               placeholder: "Edit your feedback...",
               initialValue: cardAnnotation.comment,
+              author: cardAnnotation.authorName,
               submitLabel: "Save",
               onSubmit: updateAnnotation,
               onCancel: cancelEditAnnotation,

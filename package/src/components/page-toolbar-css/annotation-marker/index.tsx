@@ -103,7 +103,7 @@ export const AnnotationMarker = memo(function AnnotationMarker({
     <button
       ref={markerRef}
       type="button"
-      aria-label={pending ? "Pending annotation" : `${markerClickBehavior === "delete" ? "Delete" : "Edit"} annotation ${globalIndex + 1}: ${annotation.element}`}
+      aria-label={pending ? "Pending annotation" : `${markerClickBehavior === "delete" ? "Delete" : "Edit"} annotation ${globalIndex + 1}: ${annotation.element}${annotation.authorName ? `, by ${annotation.authorName}` : ""}`}
       disabled={pending || isExiting || isRemoving || isClearing}
       tabIndex={pending || isEditingAny ? -1 : 0}
       className={`${styles.marker} ${pending ? styles.pending : ""} ${isMulti ? styles.multiSelect : ""} ${animClass} ${!pending && showAction ? styles.actionVisible : ""} ${showDeleteHover ? styles.hovered : ""} ${isHovered && !isEditingAny && !isRemoving ? styles.previewVisible : ""}`}

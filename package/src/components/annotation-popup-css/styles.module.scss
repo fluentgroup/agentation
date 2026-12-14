@@ -214,6 +214,19 @@
   flex-shrink: 0;
 }
 
+.author {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.5);
+  margin-left: 0.5rem;
+  flex-shrink: 0;
+  max-width: 100px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 // =============================================================================
 // Quote
 // =============================================================================
@@ -392,6 +405,10 @@
 
   .timestamp {
     color: rgba(0, 0, 0, 0.4);
+  }
+
+  .author {
+    color: rgba(0, 0, 0, 0.5);
   }
 
   .chevron {

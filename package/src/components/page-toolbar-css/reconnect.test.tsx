@@ -108,3 +108,27 @@ it.each([
     method: "PATCH", body: JSON.stringify({ comment: "Keep edit during upload" }),
   } : { method: "DELETE" })));
 });
+
+it("names the author of joined and newly saved feedback when the server does", async () => {
+  const remote = { ...note("by-someone-else"), authorId: "7", authorName: "Ada Lovelace" };
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    response(url.endsWith("/health") ? {} : { id: "session", annotations: [remote] })));
+  render(<PageFeedbackToolbarCSS endpoint="http://reconnect.test" sessionId="session" />);
+  fireEvent.click(root().getByRole("button", { name: "Start feedback mode" }));
+  const marker = await root().findByRole("button", { name: /^Edit annotation 1: button, by Ada Lovelace$/ });
+  fireEvent.mouseOver(marker);
+  await waitFor(() => expect(document.querySelector("agentation-toolbar")!.shadowRoot!
+    .querySelector("[data-annotation-author]")?.textContent).toBe("Ada Lovelace"));
+});
+
+it("leaves feedback unattributed when the server sends no author name", async () => {
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    response(url.endsWith("/health") ? {} : { id: "session", annotations: [note("anonymous")] })));
+  render(<PageFeedbackToolbarCSS endpoint="http://reconnect.test" sessionId="session" />);
+  fireEvent.click(root().getByRole("button", { name: "Start feedback mode" }));
+  const marker = await root().findByRole("button", { name: /^Edit annotation 1: button$/ });
+  fireEvent.mouseOver(marker);
+  await waitFor(() => expect(document.querySelector("agentation-toolbar")!.shadowRoot!
+    .querySelector("[data-annotation-card]")).not.toBeNull());
+  expect(document.querySelector("agentation-toolbar")!.shadowRoot!.querySelector("[data-annotation-author]")).toBeNull();
+});
