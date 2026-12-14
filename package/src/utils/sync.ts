@@ -83,6 +83,22 @@ export async function syncAnnotation(
   return response.json();
 }
 
+/** A failed request, with its status and the server's message, if any. */
+export type SyncError = Error & { status: number; serverMessage?: string };
+
+async function syncError(response: Response, what: string): Promise<SyncError> {
+  const error = new Error(`Failed to ${what}: ${response.status}`) as SyncError;
+  error.status = response.status;
+  try {
+    const body = await response.json();
+    if (typeof body?.message === "string") error.serverMessage = body.message;
+    else if (typeof body?.error === "string") error.serverMessage = body.error;
+  } catch {
+    // No JSON body.
+  }
+  return error;
+}
+
 /**
  * Update an annotation on the server.
  */
@@ -93,12 +109,12 @@ export async function updateAnnotation(
 ): Promise<Annotation> {
   const response = await fetch(`${endpoint}/annotations/${annotationId}`, {
     method: "PATCH",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify(data),
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to update annotation: ${response.status}`);
+    throw await syncError(response, "update annotation");
   }
 
   return response.json();
@@ -113,10 +129,11 @@ export async function deleteAnnotation(
 ): Promise<void> {
   const response = await fetch(`${endpoint}/annotations/${annotationId}`, {
     method: "DELETE",
+    headers: { Accept: "application/json" },
   });
 
   if (!response.ok) {
-    throw new Error(`Failed to delete annotation: ${response.status}`);
+    throw await syncError(response, "delete annotation");
   }
 }
 

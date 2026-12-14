@@ -437,10 +437,17 @@ function PageFeedbackToolbarForRoute({
     [endpoint, pathname, useHashLocation]);
   const serverIds = useRef(new Map<string, string>());
   const deletedIds = useRef(new Set<string>());
+  // Server IDs this page has seen on the server, so one that disappears
+  // was deleted there; and uploads in flight, whose server copy may arrive
+  // in a snapshot before the upload's reply does.
+  const remoteIds = useRef(new Set<string>());
+  const uploads = useRef(0);
   const keepFeedback = (annotation: Annotation) => isRenderableAnnotation(annotation) &&
     !deletedIds.current.has(annotation.id);
   const syncPageAnnotation = async (...args: Parameters<typeof syncAnnotation>) => {
-    const saved = await syncAnnotation(...args);
+    uploads.current++;
+    const saved = await syncAnnotation(...args).finally(() => { uploads.current--; });
+    remoteIds.current.add(saved.id);
     const sent = args[2];
     const localId = sent.id;
     if (localId) {
@@ -471,6 +478,7 @@ function PageFeedbackToolbarForRoute({
   const latestPathname = useRef(pathname);
   latestPathname.current = pathname;
   const applySessionFeedback = (before: Annotation[], incoming: Annotation[], sessionId: string, pagePath = pathname) => {
+    incoming.forEach(a => remoteIds.current.add(a.id));
     const merged = mergeSessionFeedback(before, loadAnnotations<Annotation>(pagePath), incoming, serverIds.current)
       .filter(keepFeedback);
     // A response for a page the host has since navigated away from must not
@@ -798,6 +806,27 @@ function PageFeedbackToolbarForRoute({
     if (recentlyAddedIdRef.current === id) recentlyAddedIdRef.current = null;
   }, []);
   const [exitingMarkers, setExitingMarkers] = useState<Set<string>>(new Set());
+  // Shown when the server refuses a change, such as an edit to someone else's note.
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const refusalTimer = useRef<ReturnType<typeof originalSetTimeout>>();
+  const isRefusal = (error: unknown) => {
+    const status = (error as { status?: number })?.status;
+    return status === 401 || status === 403;
+  };
+  const showRefusal = (error: unknown) => {
+    setRefusal((error as { serverMessage?: string }).serverMessage ?? "You can't change this feedback.");
+    clearTimeout(refusalTimer.current);
+    refusalTimer.current = originalSetTimeout(() => setRefusal(null), 5000);
+  };
+  // Put back a note the server refused to delete, whether or not its exit finished.
+  const restoreRefusedDelete = (annotation: Annotation | undefined, error: unknown) => {
+    if (!annotation || !isRefusal(error) || !routeAlive.current) return false;
+    deletedIds.current.delete(annotation.id);
+    setExitingMarkers(prev => { const next = new Set(prev); next.delete(annotation.id); return next; });
+    setAnnotations(prev => prev.some(a => a.id === annotation.id) ? prev : [...prev, annotation]);
+    showRefusal(error);
+    return true;
+  };
   const [pendingExiting, setPendingExiting] = useState(false);
   const [editExiting, setEditExiting] = useState(false);
 
@@ -1199,8 +1228,53 @@ function PageFeedbackToolbarForRoute({
         setExitingMarkers((prev) => new Set(prev).add(id));
       }
     };
+    // Apply other people's new feedback, edits, deletions and replies. Work
+    // in progress stays: a note edited since the check began keeps its text,
+    // and the note being edited keeps its field.
+    const startSnapshot = () => {
+      const before = new Map(currentAnnotationsRef.current.map(a => [serverIds.current.get(a.id) ?? a.id, a.comment]));
+      return (session: Parameters<typeof scopeSession>[0]) => {
+        if (!routeAlive.current) return;
+        const incoming = new Map(scopeSession(session).annotations.filter(keepFeedback).map(a => [a.id, a]));
+        const known = new Set(remoteIds.current);
+        session.annotations.forEach(a => remoteIds.current.add(a.id));
+        const updates = new Map<string, Partial<Annotation>>();
+        const gone: string[] = [];
+        const present = new Set<string>();
+        for (const local of currentAnnotationsRef.current) {
+          const id = serverIds.current.get(local.id) ?? local.id;
+          present.add(id);
+          const remote = incoming.get(id);
+          if (!remote) {
+            const resolved = session.annotations.some(a => a.id === id);
+            if (known.has(id) && !resolved && !deletedIds.current.has(local.id)) gone.push(local.id);
+            continue;
+          }
+          const comment = before.has(id) && before.get(id) !== local.comment ? local.comment : remote.comment;
+          if (comment !== local.comment || remote.authorName !== local.authorName ||
+              JSON.stringify(remote.thread ?? []) !== JSON.stringify(local.thread ?? [])) {
+            updates.set(local.id, { comment, thread: remote.thread, authorId: remote.authorId, authorName: remote.authorName });
+          }
+        }
+        const added = uploads.current ? [] : [...incoming.values()].filter(a => !present.has(a.id));
+        if (updates.size || added.length) {
+          setAnnotations(prev => {
+            const ids = new Set(prev.map(a => serverIds.current.get(a.id) ?? a.id));
+            return [
+              ...prev.map(a => updates.has(a.id) ? { ...a, ...updates.get(a.id) } : a),
+              ...added.filter(a => !ids.has(a.id)),
+            ];
+          });
+          setEditingAnnotation(prev => {
+            const update = prev && updates.get(prev.id);
+            return update ? { ...prev, thread: update.thread, authorId: update.authorId, authorName: update.authorName } : prev;
+          });
+        }
+        if (gone.length) setExitingMarkers(prev => new Set([...prev, ...gone]));
+      };
+    };
     const stop = subscribeSessionResolutions(endpoint, currentSessionId,
-      () => hasPendingFeedbackRef.current, remove);
+      () => hasPendingFeedbackRef.current, remove, startSnapshot);
     return stop;
   }, [endpoint, mounted, currentSessionId]);
 
@@ -2773,6 +2847,7 @@ function PageFeedbackToolbarForRoute({
       // Sync delete to server (non-blocking)
       if (endpoint) {
         routeTask(() => deleteAnnotationFromServer(endpoint, serverIds.current.get(id) ?? id)).catch((error) => {
+          if (restoreRefusedDelete(deletedAnnotation, error)) return;
           console.warn(
             "[Agentation] Failed to delete annotation from server:",
             error,
@@ -2860,9 +2935,18 @@ function PageFeedbackToolbarForRoute({
 
       // Sync update to server (non-blocking)
       if (endpoint) {
+        const previousComment = editingAnnotation.comment;
         routeTask(() => updateAnnotationOnServer(endpoint, serverIds.current.get(editingAnnotation.id) ?? editingAnnotation.id, {
           comment: newComment,
         })).catch((error) => {
+          if (isRefusal(error)) {
+            if (!routeAlive.current) return;
+            setAnnotations(prev => prev.map(a => a.id === editingAnnotation.id && a.comment === newComment
+              ? { ...a, comment: previousComment } : a));
+            setEditingAnnotation(prev => prev?.id === editingAnnotation.id ? { ...prev, comment: previousComment } : prev);
+            showRefusal(error);
+            return;
+          }
           console.warn(
             "[Agentation] Failed to update annotation on server:",
             error,
@@ -2957,6 +3041,11 @@ function PageFeedbackToolbarForRoute({
       Promise.all(
         batch.map((a) =>
           routeTask(() => deleteAnnotationFromServer(endpoint, serverIds.current.get(a.id) ?? a.id)).catch((error) => {
+            // Let the clearing batch finish its exit, then put the note back.
+            if (isRefusal(error)) {
+              originalSetTimeout(() => restoreRefusedDelete(a, error), 400);
+              return;
+            }
             console.warn(
               "[Agentation] Failed to delete annotation from server:",
               error,
@@ -4150,6 +4239,12 @@ function PageFeedbackToolbarForRoute({
             style={{ '--canvas-opacity': canvasOpacity } as React.CSSProperties}
               data-feedback-toolbar
             />
+          )}
+
+          {refusal && (
+            <div className={styles.refusal} role="status" data-feedback-toolbar data-annotation-refusal>
+              {refusal}
+            </div>
           )}
 
           {/* Wireframe hint — bottom-left notice */}

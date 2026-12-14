@@ -1,4 +1,4 @@
-import type { Annotation } from "../types";
+import type { Annotation, SessionWithAnnotations } from "../types";
 import { originalSetInterval, originalSetTimeout } from "./freeze-animations";
 
 /** Keep terminal annotation statuses current even if a proxy silently loses SSE. */
@@ -7,6 +7,12 @@ export function subscribeSessionResolutions(
   sessionId: string,
   hasPending: () => boolean,
   onResolved: (annotation: Annotation) => void,
+  /**
+   * Called as each check starts; the function it returns receives the whole
+   * session. When given, the session is checked even with nothing pending,
+   * so other people's feedback arrives too.
+   */
+  startSnapshot?: () => (session: SessionWithAnnotations) => void,
 ) {
   let disposed = false;
   let disconnect: (() => void) | undefined;
@@ -19,7 +25,8 @@ export function subscribeSessionResolutions(
     }
   };
   const reconcile = async () => {
-    if (disposed || request || !hasPending()) return;
+    if (disposed || request || (!startSnapshot && !hasPending())) return;
+    const applySnapshot = startSnapshot?.();
     const current = new AbortController();
     request = current;
     const timeout = originalSetTimeout(() => current.abort(), 5000);
@@ -29,6 +36,7 @@ export function subscribeSessionResolutions(
       const session = await response.json();
       if (!disposed && !current.signal.aborted && Array.isArray(session.annotations)) {
         session.annotations.forEach(apply);
+        applySnapshot?.(session);
       }
     } catch {
       // Keep local work intact and retry at the next check.
@@ -63,8 +71,9 @@ export function subscribeSessionResolutions(
     };
   };
   connect();
-  // Health alone cannot detect a stream left open by an intermediary. Only
-  // check while this page has feedback that might have been resolved remotely.
+  // Health alone cannot detect a stream left open by an intermediary. Without
+  // a snapshot handler, only check while this page has feedback that might
+  // have been resolved remotely.
   const interval = originalSetInterval(() => { void reconcile(); }, 10000);
   return () => {
     disposed = true;

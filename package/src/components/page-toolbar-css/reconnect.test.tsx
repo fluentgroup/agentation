@@ -166,3 +166,53 @@ it("posts a reply to the annotation's thread, shows the server's thread, and kee
   ]);
   expect(root().queryByRole("alert")).toBeNull();
 });
+
+it("applies other people's new, edited, deleted and replied-to feedback on the next check without disturbing work in progress", async () => {
+  const mine = { ...note("mine"), sessionId: "session", authorName: "Me" };
+  const theirs = { ...note("theirs"), sessionId: "session", authorName: "Ada Lovelace" };
+  let remote: Annotation[] = [mine, theirs];
+  vi.stubGlobal("fetch", vi.fn((url: string) =>
+    response(url.endsWith("/health") ? {} : { id: "session", annotations: remote })));
+  render(<PageFeedbackToolbarCSS endpoint="http://reconnect.test" sessionId="session" />);
+  fireEvent.click(root().getByRole("button", { name: "Start feedback mode" }));
+  fireEvent.click(await root().findByRole("button", { name: /^Edit annotation 1:/ }));
+  fireEvent.change(root().getByDisplayValue("Keep mine"), { target: { value: "Unsaved wording" } });
+  fireEvent.change(root().getByRole("textbox", { name: "Reply" }), { target: { value: "Unsent reply" } });
+
+  remote = [
+    { ...mine, comment: "Changed elsewhere", thread: [{ id: "r1", role: "human", content: "Seen", timestamp: 1, authorName: "Ada Lovelace" }] },
+    { ...note("new"), sessionId: "session", authorName: "Grace Hopper" },
+  ];
+  await act(async () => { for (const tick of intervals) await tick(); });
+
+  const shadow = document.querySelector("agentation-toolbar")!.shadowRoot!;
+  await waitFor(() => expect([...shadow.querySelectorAll("[data-annotation-marker]")].map(m => m.getAttribute("aria-label")))
+    .toEqual(["Edit annotation 1: button, by Me", "Edit annotation 2: button, by Grace Hopper"]));
+  expect(shadow.querySelector("[data-annotation-replies] li")?.textContent).toContain("Seen");
+  expect(root().getByDisplayValue("Unsaved wording")).toBeTruthy();
+  expect((root().getByRole("textbox", { name: "Reply" }) as HTMLTextAreaElement).value).toBe("Unsent reply");
+});
+
+it("restores a note and says why when the server refuses an edit or a delete", async () => {
+  const theirs = { ...note("theirs"), sessionId: "session" };
+  vi.stubGlobal("fetch", vi.fn((url: string, options?: RequestInit) => {
+    if (options?.method === "PATCH" || options?.method === "DELETE") return Promise.resolve({
+      ok: false, status: 403, json: async () => ({ message: `Not yours to ${options.method === "PATCH" ? "change" : "delete"}.` }),
+    });
+    return response(url.endsWith("/health") ? {} : { id: "session", annotations: [theirs] });
+  }));
+  render(<PageFeedbackToolbarCSS endpoint="http://reconnect.test" sessionId="session" />);
+  fireEvent.click(root().getByRole("button", { name: "Start feedback mode" }));
+  fireEvent.click(await root().findByRole("button", { name: /^Edit annotation 1:/ }));
+  fireEvent.change(root().getByDisplayValue("Keep theirs"), { target: { value: "Overwritten" } });
+  fireEvent.click(root().getByRole("button", { name: "Save" }));
+  expect((await root().findByRole("status")).textContent).toBe("Not yours to change.");
+  await waitFor(() => expect(loadAnnotations<Annotation>("/reconnect-test").map(a => a.comment)).toEqual(["Keep theirs"]));
+
+  await waitFor(() => expect(root().queryByRole("button", { name: "Save" })).toBeNull());
+  fireEvent.click(root().getByRole("button", { name: /^Edit annotation 1:/ }));
+  fireEvent.click(root().getByRole("button", { name: "Delete annotation" }));
+  await waitFor(() => expect(root().getByRole("status").textContent).toBe("Not yours to delete."));
+  await waitFor(() => expect(document.querySelector("agentation-toolbar")!.shadowRoot!.querySelectorAll("[data-annotation-marker]")).toHaveLength(1));
+  expect(loadAnnotations<Annotation>("/reconnect-test").map(a => a.comment)).toEqual(["Keep theirs"]);
+});
